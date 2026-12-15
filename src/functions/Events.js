@@ -669,16 +669,23 @@ async function eventsGetHandler(request, context) {
 
         // Build final filter: baseFilter + dateConditions + andConditions
         // CALBEAF-65: Use $and to combine multiple $or clauses (like calendar-be)
+        // Extract baseFilter.$or (view=beginner sets it) before spreading so it doesn't
+        // get overwritten by $or: dateConditions below.
+        const { $or: viewOrCondition, ...baseFilterNoOr } = baseFilter;
+        if (viewOrCondition) {
+            andConditions.push({ $or: viewOrCondition });
+        }
+
         let filter = {
-            ...baseFilter,
+            ...baseFilterNoOr,
             $or: dateConditions
         };
 
-        // If we have andConditions (e.g., category filter), wrap everything in $and
+        // If we have andConditions (e.g., category filter or view=beginner), wrap in $and
         if (andConditions.length > 0) {
             filter = {
                 $and: [
-                    { ...baseFilter, $or: dateConditions },
+                    { ...baseFilterNoOr, $or: dateConditions },
                     ...andConditions
                 ]
             };
