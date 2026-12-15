@@ -397,18 +397,22 @@ async function eventsGetHandler(request, context) {
             baseFilter.forBeginners = forBeginners === 'true';
         }
 
-        // CALBEAF-156: ?view=main|beginner|all visibility split
-        // - main: exclude organizer-explicit beginner-only events (forBeginners=true AND
-        //   isDiscovered !== true). AI-found beginner events stay visible in main.
-        // - beginner: include events where forBeginners=true (organizer + AI-found alike).
-        // - all (or unset): no view-based filter.
+        // ?view=main|beginner|all visibility split
+        // - main: exclude ALL forBeginners=true events (organizer + AI-discovered alike);
+        //   beginnerFriendly events remain visible in Local.
+        // - beginner: include forBeginners=true OR beginnerFriendly=true so the Beginner
+        //   tab shows the full welcoming-event set, not just explicitly-for-beginners events.
+        // - all (or unset): no view-based filter (Organizer view).
         const view = request.query.get('view');
         if (view === 'main') {
             baseFilter.$nor = (baseFilter.$nor || []).concat([
-                { forBeginners: true, isDiscovered: { $ne: true } }
+                { forBeginners: true }
             ]);
         } else if (view === 'beginner') {
-            baseFilter.forBeginners = true;
+            baseFilter.$or = (baseFilter.$or || []).concat([
+                { forBeginners: true },
+                { beginnerFriendly: true }
+            ]);
         }
 
         // Collection for $and conditions (like calendar-be's andConditions array)
