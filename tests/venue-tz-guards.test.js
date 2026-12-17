@@ -26,10 +26,11 @@ function resolveVenueTz(venue) {
         const zones = geoTzFind(lat, lng);
         if (zones && zones.length > 0) return zones[0];
     }
-    // Fallback: heuristic — only trust if NOT defaulting to America/New_York for non-US
+    // Fallback: heuristic — pass timezone=null so getTimezoneForVenue does not echo
+    // back an invalid stored tz (e.g. 'UTC'). Only trust if NOT the default New_York fallback.
     const { getTimezoneForVenue } = require('../src/utils/timezoneMapping');
-    const derived = getTimezoneForVenue(venue);
-    if (derived && derived !== 'America/New_York') return derived;
+    const derived = getTimezoneForVenue({ ...venue, timezone: null });
+    if (derived && derived !== 'UTC' && derived !== 'America/New_York') return derived;
     if (derived === 'America/New_York' && venue.state && venue.country && venue.country.toUpperCase().startsWith('US')) return derived;
     return null;
 }

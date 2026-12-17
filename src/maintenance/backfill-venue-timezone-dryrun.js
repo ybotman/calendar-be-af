@@ -20,7 +20,7 @@
 
 const { MongoClient } = require('mongodb');
 const { find: geoTzFind } = require('geo-tz');
-const { getTimezoneForVenue } = require('../src/utils/timezoneMapping');
+const { getTimezoneForVenue } = require('../utils/timezoneMapping');
 
 const args = process.argv.slice(2);
 const flags = {
@@ -60,6 +60,73 @@ function isNonUsCa(venue) {
     const nonUsVariants = ['US', 'USA', 'UNITED STATES', 'U.S.A', 'U.S.'];
     const nonCaVariants = ['CA', 'CAN', 'CANADA'];
     return !nonUsVariants.includes(country) && !nonCaVariants.includes(country) && country !== '';
+}
+
+// US-only canonical zones — not applicable to non-US/CA venues
+const US_ONLY_ZONES = new Set([
+    'America/New_York', 'America/Chicago', 'America/Denver',
+    'America/Los_Angeles', 'America/Phoenix', 'America/Anchorage',
+    'Pacific/Honolulu',
+]);
+
+// country code/name → expected tz continent prefix
+const COUNTRY_CONTINENT = {
+    // Europe
+    DE: 'Europe', AT: 'Europe', CH: 'Europe', FR: 'Europe', IT: 'Europe',
+    ES: 'Europe', PT: 'Europe', GB: 'Europe', UK: 'Europe', IE: 'Europe',
+    NL: 'Europe', BE: 'Europe', LU: 'Europe', DK: 'Europe', SE: 'Europe',
+    NO: 'Europe', FI: 'Europe', PL: 'Europe', CZ: 'Europe', SK: 'Europe',
+    HU: 'Europe', SI: 'Europe', HR: 'Europe', RS: 'Europe', BA: 'Europe',
+    ME: 'Europe', MK: 'Europe', AL: 'Europe', GR: 'Europe', TR: 'Europe',
+    RO: 'Europe', BG: 'Europe', MD: 'Europe', UA: 'Europe', BY: 'Europe',
+    RU: 'Europe', EE: 'Europe', LV: 'Europe', LT: 'Europe', MT: 'Europe',
+    CY: 'Europe', IS: 'Europe', LI: 'Europe', SM: 'Europe', MC: 'Europe',
+    AD: 'Europe', VA: 'Europe', SLOVENIA: 'Europe', SLOVAKIA: 'Europe',
+    CROATIA: 'Europe', HUNGARY: 'Europe', CZECHIA: 'Europe', AUSTRIA: 'Europe',
+    GERMANY: 'Europe', FRANCE: 'Europe', ITALY: 'Europe', SPAIN: 'Europe',
+    PORTUGAL: 'Europe', 'UNITED KINGDOM': 'Europe', NETHERLANDS: 'Europe',
+    BELGIUM: 'Europe', SWITZERLAND: 'Europe', TURKEY: 'Europe',
+    UKRAINE: 'Europe', RUSSIA: 'Europe', POLAND: 'Europe', ROMANIA: 'Europe',
+    BULGARIA: 'Europe', SERBIA: 'Europe', FINLAND: 'Europe', SWEDEN: 'Europe',
+    NORWAY: 'Europe', DENMARK: 'Europe', GREECE: 'Europe',
+    // Asia
+    IL: 'Asia', JP: 'Asia', CN: 'Asia', KR: 'Asia', IN: 'Asia',
+    TH: 'Asia', SG: 'Asia', MY: 'Asia', ID: 'Asia', PH: 'Asia',
+    VN: 'Asia', HK: 'Asia', TW: 'Asia', AE: 'Asia', SA: 'Asia',
+    QA: 'Asia', BH: 'Asia', KW: 'Asia', OM: 'Asia', JO: 'Asia',
+    LB: 'Asia', SY: 'Asia', IQ: 'Asia', IR: 'Asia', PK: 'Asia',
+    BD: 'Asia', NP: 'Asia', LK: 'Asia', MM: 'Asia', KH: 'Asia',
+    LA: 'Asia', MN: 'Asia', UZ: 'Asia', KZ: 'Asia', AZ: 'Asia',
+    GE: 'Asia', AM: 'Asia', ISRAEL: 'Asia', JAPAN: 'Asia',
+    // Africa
+    ZA: 'Africa', NG: 'Africa', EG: 'Africa', MA: 'Africa', TN: 'Africa',
+    KE: 'Africa', ET: 'Africa', GH: 'Africa', CI: 'Africa', SN: 'Africa',
+    'SOUTH AFRICA': 'Africa', NIGERIA: 'Africa', EGYPT: 'Africa',
+    MOROCCO: 'Africa', KENYA: 'Africa',
+    // Australia/Oceania
+    AU: 'Australia', NZ: 'Pacific', AUSTRALIA: 'Australia', 'NEW ZEALAND': 'Pacific',
+};
+
+function getSanityFlags(proposed_tz, country) {
+    const flags = [];
+    if (!proposed_tz) return flags;
+    const c = (country || '').toUpperCase().trim();
+
+    // Flag 1: canonical US-only timezone on a non-US/CA country
+    if (US_ONLY_ZONES.has(proposed_tz) && isNonUsCa({ country })) {
+        flags.push('suspect_us_only_zone');
+    }
+
+    // Flag 2: continent mismatch (expected continent ≠ proposed tz prefix)
+    const expectedContinent = COUNTRY_CONTINENT[c];
+    if (expectedContinent) {
+        const tzPrefix = proposed_tz.split('/')[0];
+        if (tzPrefix !== expectedContinent) {
+            flags.push('continent_mismatch');
+        }
+    }
+
+    return flags;
 }
 
 async function main() {
@@ -120,6 +187,8 @@ async function main() {
             summary.update++;
         }
 
+        const sanityFlags = getSanityFlags(proposed, v.country);
+
         report.push({
             venueId: v._id.toString(),
             name: v.name || '',
@@ -133,12 +202,28 @@ async function main() {
             source: source || 'none',
             action,
             category,
+            sanity_flags: sanityFlags,
         });
     }
 
-    const output = { generated_at: new Date().toISOString(), env: flags.env, appId: flags.appId, summary, venues: report };
+    const flaggedRows = report.filter(r => r.sanity_flags && r.sanity_flags.length > 0);
+    const output = {
+        generated_at: new Date().toISOString(),
+        env: flags.env,
+        appId: flags.appId,
+        summary,
+        flagged_rows_count: flaggedRows.length,
+        flagged_rows: flaggedRows,
+        venues: report,
+    };
     console.log(JSON.stringify(output, null, 2));
     process.stderr.write(`\nSummary: ${summary.total_venues} venues total | cat1_missing=${summary.cat1_missing} cat2_utc=${summary.cat2_utc} cat3_wrong=${summary.cat3_wrong} | update=${summary.update} skip_same=${summary.skip_same} unresolvable=${summary.unresolvable}\n`);
+    if (flaggedRows.length > 0) {
+        process.stderr.write(`\nFLAGGED ROWS (${flaggedRows.length}) — require manual review before apply:\n`);
+        for (const r of flaggedRows) {
+            process.stderr.write(`  [${r.sanity_flags.join(',')}] ${r.name} | ${r.city}, ${r.country} | lat=${r.lat} lng=${r.lng} | ${r.current_tz} → ${r.proposed_tz} (${r.source})\n`);
+        }
+    }
 }
 
 main().catch(err => { console.error(err); process.exit(1); });

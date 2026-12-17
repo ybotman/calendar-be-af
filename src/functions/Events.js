@@ -45,11 +45,12 @@ function resolveVenueTz(venue) {
         const zones = geoTzFind(lat, lng);
         if (zones && zones.length > 0) return zones[0];
     }
-    // Fallback: city/state/country heuristic
-    const derived = getTimezoneForVenue(venue);
-    // getTimezoneForVenue returns 'America/New_York' as ultimate default — only trust it if
-    // venue is in a region where that is plausible (US-state match or US country)
-    if (derived && derived !== 'America/New_York') return derived;
+    // Fallback: city/state/country heuristic.
+    // Pass timezone=null so getTimezoneForVenue does not echo back the invalid stored tz ('UTC').
+    // getTimezoneForVenue also returns 'America/New_York' as ultimate default — only trust it
+    // if the venue is in a region where that is plausible (US-state match or US country).
+    const derived = getTimezoneForVenue({ ...venue, timezone: null });
+    if (derived && derived !== 'UTC' && derived !== 'America/New_York') return derived;
     if (derived === 'America/New_York' && venue.state && venue.country && venue.country.toUpperCase().startsWith('US')) return derived;
     return null;
 }
@@ -1417,7 +1418,7 @@ async function eventsUpdateHandler(request, context) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         success: false,
-                        error: `Venue ${updatedVenueId} has no resolvable timezone — fix the venue timezone before updating events at it`,
+                        error: `Cannot save event: venue "${venue.name || updatedVenueId}" has no timezone information (missing GPS coordinates and unrecognized location). Ask the site administrator to update the venue with valid GPS coordinates before saving events here.`,
                         timestamp: new Date().toISOString()
                     })
                 };
