@@ -11,6 +11,8 @@ const { logEventActivity, getChanges, getIpAddress, getUserEmailForLog } = requi
 const { runDataQualityPipeline } = require('../utils/enrichment');
 // CALBEAF-171: BE defense-in-depth — reject Events_Create/Update without categoryFirstId.
 const { validateCategoryFirstIdPresence } = require('../utils/eventCategoryValidation');
+const { getTimezoneForVenue } = require('../utils/timezoneMapping');
+const { find: geoTzFind } = require('geo-tz');
 
 // CALBEAF-173: parentSlug resolver for parent-scoped events query.
 // parentSlug is NOT denormalized on masteredcities (verified TEST 0/272, PROD 0/272 on
@@ -25,6 +27,31 @@ function toSlug(name) {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Resolve the IANA timezone for a venue document.
+ * Priority: geo coordinates (geo-tz) → city/state/country heuristic.
+ * Returns null if neither resolves (caller must reject with 400).
+ * 'UTC' is treated as missing — not a valid stored timezone.
+ */
+function resolveVenueTz(venue) {
+    const existing = venue.timezone;
+    if (existing && existing !== 'UTC') return existing;
+    // Coordinates-first (geo-tz)
+    const lat = venue.latitude ?? (venue.geolocation && venue.geolocation.coordinates && venue.geolocation.coordinates[1]);
+    const lng = venue.longitude ?? (venue.geolocation && venue.geolocation.coordinates && venue.geolocation.coordinates[0]);
+    if (lat != null && lng != null) {
+        const zones = geoTzFind(lat, lng);
+        if (zones && zones.length > 0) return zones[0];
+    }
+    // Fallback: city/state/country heuristic
+    const derived = getTimezoneForVenue(venue);
+    // getTimezoneForVenue returns 'America/New_York' as ultimate default — only trust it if
+    // venue is in a region where that is plausible (US-state match or US country)
+    if (derived && derived !== 'America/New_York') return derived;
+    if (derived === 'America/New_York' && venue.state && venue.country && venue.country.toUpperCase().startsWith('US')) return derived;
+    return null;
 }
 
 /**
@@ -1029,6 +1056,19 @@ async function eventsCreateHandler(request, context) {
             };
         }
 
+        // Toby rule: every event has a venue; event TZ derives from that venue.
+        if (!requestBody.venueID && !requestBody.venueId) {
+            return {
+                status: 400,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    success: false,
+                    error: 'venueID is required — every event must have a venue',
+                    timestamp: new Date().toISOString()
+                })
+            };
+        }
+
         // CALBEAF-171: BE defense-in-depth — categoryFirstId must be present on create.
         // Prevents headless events from any API caller (FE Save Anyway, Porter loaders,
         // niche-harvest, partner integrations, direct API testing).
@@ -1105,16 +1145,36 @@ async function eventsCreateHandler(request, context) {
             newEvent.authorOrganizerID = newEvent.ownerOrganizerID;
         }
 
-        // Populate venueTimezone from venue document (Express parity)
+        // Populate venueTimezone from venue document — Toby rule: TZ is derived from venue.
+        // 'UTC' is treated as missing (not a valid stored timezone).
         const venueIdForTz = requestBody.venueID || requestBody.venueId;
-        if (venueIdForTz && !newEvent.venueTimezone) {
+        {
             const venuesCollection = db.collection('venues');
             const venue = await venuesCollection.findOne({ _id: new ObjectId(venueIdForTz) });
-            if (venue && venue.timezone) {
-                newEvent.venueTimezone = venue.timezone;
-            } else {
-                context.warn(`Venue ${venueIdForTz} not found or missing timezone - venueTimezone not set`);
+            if (!venue) {
+                return {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        success: false,
+                        error: `Venue ${venueIdForTz} not found — cannot create event without a valid venue`,
+                        timestamp: new Date().toISOString()
+                    })
+                };
             }
+            const resolvedTz = resolveVenueTz(venue);
+            if (!resolvedTz) {
+                return {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        success: false,
+                        error: `Venue ${venueIdForTz} has no resolvable timezone (no coordinates or recognized location) — fix the venue before creating events at it`,
+                        timestamp: new Date().toISOString()
+                    })
+                };
+            }
+            newEvent.venueTimezone = resolvedTz;
         }
 
         // TIEMPO-362: Multi-day events cannot be repeating
@@ -1128,6 +1188,11 @@ async function eventsCreateHandler(request, context) {
             }
             newEvent.isRepeating = false;
             newEvent.recurrenceRule = null;
+        }
+
+        // Recurrence consistency guard on create (warn-only — same as update path).
+        if (newEvent.recurrenceRule && !newEvent.isRepeating) {
+            context.warn(`RECURRENCE-INCONSISTENCY on create title="${newEvent.title}" — recurrenceRule set but isRepeating=false — not auto-fixed pending Toby review`);
         }
 
         // CALBEAF-110: Run full data quality pipeline (classification + travelWorthy +
@@ -1328,16 +1393,36 @@ async function eventsUpdateHandler(request, context) {
         // Remove _id from update body (immutable in MongoDB)
         delete updateDoc.$set._id;
 
-        // If venueID changed, look up venue timezone and include in update
+        // Re-derive venueTimezone whenever venueID is present in the update body.
+        // 'UTC' is treated as missing. Tier A: resolve via geo-tz/heuristic. Tier B: reject if venue not found.
         const updatedVenueId = requestBody.venueID || requestBody.venueId;
         if (updatedVenueId) {
             const venuesCollection = db.collection('venues');
             const venue = await venuesCollection.findOne({ _id: new ObjectId(updatedVenueId) });
-            if (venue && venue.timezone) {
-                updateDoc.$set.venueTimezone = venue.timezone;
-            } else {
-                context.warn(`Venue ${updatedVenueId} not found or missing timezone - venueTimezone not updated`);
+            if (!venue) {
+                return {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        success: false,
+                        error: `Venue ${updatedVenueId} not found — cannot update event with an invalid venue`,
+                        timestamp: new Date().toISOString()
+                    })
+                };
             }
+            const resolvedTz = resolveVenueTz(venue);
+            if (!resolvedTz) {
+                return {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        success: false,
+                        error: `Venue ${updatedVenueId} has no resolvable timezone — fix the venue timezone before updating events at it`,
+                        timestamp: new Date().toISOString()
+                    })
+                };
+            }
+            updateDoc.$set.venueTimezone = resolvedTz;
         }
 
         // TIEMPO-362: Multi-day events cannot be repeating
@@ -1355,6 +1440,14 @@ async function eventsUpdateHandler(request, context) {
                 updateDoc.$set.isRepeating = false;
                 updateDoc.$set.recurrenceRule = null;
             }
+        }
+
+        // Recurrence consistency guard (warn-only for now — do NOT auto-flip until Toby reviews affected events).
+        // isRepeating=false with a live recurrenceRule is a data inconsistency; log it so we can surface the count.
+        const incomingIsRepeating = updateDoc.$set.isRepeating !== undefined ? updateDoc.$set.isRepeating : eventBefore.isRepeating;
+        const incomingRule = updateDoc.$set.recurrenceRule !== undefined ? updateDoc.$set.recurrenceRule : eventBefore.recurrenceRule;
+        if (incomingRule && !incomingIsRepeating) {
+            context.warn(`RECURRENCE-INCONSISTENCY eventId=${eventId} title="${eventBefore.title}" — isRepeating=false but recurrenceRule="${incomingRule}" — not auto-fixed pending Toby review`);
         }
 
         // CALBEAF-109: Recompute classification fields on update
