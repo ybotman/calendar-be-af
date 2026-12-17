@@ -1199,6 +1199,14 @@ async function eventsCreateHandler(request, context) {
             }
             if (!newEvent.isRepeating) {
                 newEvent.isRepeating = true;
+                // Sibling check log: same organizer+title existing as singletons could signal
+                // an accidental rule (e.g. monthly series submitted as weekly).
+                const siblingCount = await db.collection('events').countDocuments({
+                    appId: newEvent.appId, isActive: { $ne: false },
+                    ownerOrganizerID: newEvent.ownerOrganizerID,
+                    title: newEvent.title,
+                });
+                context.log(`RECURRENCE-NORMALIZE: title="${newEvent.title}" orgId=${newEvent.ownerOrganizerID} sibling_count=${siblingCount} — auto-set isRepeating=true`);
             }
         }
 
@@ -1459,6 +1467,13 @@ async function eventsUpdateHandler(request, context) {
             }
             if (!incomingIsRepeating) {
                 updateDoc.$set.isRepeating = true;
+                const siblingCount = await db.collection('events').countDocuments({
+                    appId: eventBefore.appId, isActive: { $ne: false },
+                    ownerOrganizerID: eventBefore.ownerOrganizerID,
+                    title: eventBefore.title,
+                    _id: { $ne: eventBefore._id },
+                });
+                context.log(`RECURRENCE-NORMALIZE: eventId=${eventId} title="${eventBefore.title}" orgId=${eventBefore.ownerOrganizerID} sibling_count=${siblingCount} — auto-set isRepeating=true`);
             }
         }
 

@@ -1,3 +1,10 @@
+// STATUS UPDATE 2026-12-17:
+// Script A ran on TEST (Milonga NUEVA!) then REVERTED (Quinn sibling check: 11 monthly singletons exist).
+// Script B ran on TEST: Milonga NUEVA! isRepeating=false + recurrenceRule=null (sibling rule).
+// Script C ran on TEST: 8 empty rules nulled. ✅ DONE.
+// PROD Script A: MILONGA TRASNOCHANDO only (no siblings); BLUE MILONGA → clear rule instead (7 siblings).
+// See prod-venue-tz-apply-plan-2026-12-17.md for PROD steps.
+
 // src/maintenance/isrepeating-cleanup-hold.js
 // ============================================================
 // isRepeating inconsistency cleanup scripts — HOLD, DO NOT RUN
