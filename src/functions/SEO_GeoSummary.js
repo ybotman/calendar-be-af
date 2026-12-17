@@ -2,6 +2,8 @@
 // Domain: SEO — City geo summary for generateStaticParams and city page content
 // Returns cities + parent groups with future event counts, category breakdowns, and
 // travelWorthy/forBeginners counts. Pre-filtered by thin-content thresholds.
+// NOTE (HP-06): futureEventCount = ALL future events, no upper bound (unbounded horizon).
+//   SEO_CityPage uses a 180-day window; the two counts intentionally differ. By design.
 //
 // URL hierarchy:
 //   US cities:          /tango/[state]/[city]   (e.g. /tango/massachusetts/boston)

@@ -2,6 +2,8 @@
 // Domain: SEO — Rich city page data for /tango/[state]/[city] landing pages
 // Returns 6-month event summary, category breakdown, organizer list, top events,
 // and adaptive CTA mode based on organizer count (< 7 = recruit organizers, ≥ 7 = recruit users).
+// NOTE (HP-06): futureEventCount = next 180 days only (WINDOW_DAYS = 180).
+//   SEO_GeoSummary counts all future events unbounded; the two counts intentionally differ. By design.
 //
 // CALBEAF-160: City/state SEO landing pages — organizer + user acquisition.
 // CALBEAF-166: RRULE expansion for recurring events anchored on past dates.
