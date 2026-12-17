@@ -283,7 +283,7 @@ describe('Events_Update — venue-tz guards (handler level)', () => {
         const req = makeUpdateRequest();
         const res = await updateHandler(req, mockCtx);
         expect(res.status).toBe(400);
-        expect(parseBody(res).error).toMatch(/no resolvable timezone/i);
+        expect(parseBody(res).error).toMatch(/no timezone information/i);
     });
 
     test('update without venueID in body does NOT re-derive tz (no 400)', async () => {
