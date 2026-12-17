@@ -1457,24 +1457,15 @@ async function eventsUpdateHandler(request, context) {
             }
         }
 
-        // Recurrence consistency guard on update: normalize (rule + inherited-false isRepeating → true)
-        // or reject 400 (rule + explicit isRepeating=false in this request → contradictory).
-        const incomingIsRepeating = updateDoc.$set.isRepeating !== undefined ? updateDoc.$set.isRepeating : eventBefore.isRepeating;
-        const incomingRule = updateDoc.$set.recurrenceRule !== undefined ? updateDoc.$set.recurrenceRule : eventBefore.recurrenceRule;
-        if (incomingRule && incomingRule !== '') {
-            if (updateDoc.$set.isRepeating === false) {
-                return { status: 400, jsonBody: { error: 'isRepeating=false and recurrenceRule cannot coexist — set isRepeating=true or clear the rule' } };
+        // Recurrence consistency guard on update: fires ONLY when the request body itself sets
+        // a non-empty recurrenceRule. Title-only or other field edits on events with a stored
+        // rule pass through without touching isRepeating (no silent series conversion).
+        const bodyRule = updateDoc.$set.recurrenceRule;
+        if (bodyRule && bodyRule !== '') {
+            if (updateDoc.$set.isRepeating !== true) {
+                return { status: 400, jsonBody: { error: 'set isRepeating=true explicitly to add a recurrence rule' } };
             }
-            if (!incomingIsRepeating) {
-                updateDoc.$set.isRepeating = true;
-                const siblingCount = await db.collection('events').countDocuments({
-                    appId: eventBefore.appId, isActive: { $ne: false },
-                    ownerOrganizerID: eventBefore.ownerOrganizerID,
-                    title: eventBefore.title,
-                    _id: { $ne: eventBefore._id },
-                });
-                context.log(`RECURRENCE-NORMALIZE: eventId=${eventId} title="${eventBefore.title}" orgId=${eventBefore.ownerOrganizerID} sibling_count=${siblingCount} — auto-set isRepeating=true`);
-            }
+            // isRepeating=true confirmed in body — pass
         }
 
         // CALBEAF-109: Recompute classification fields on update

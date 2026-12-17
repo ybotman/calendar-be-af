@@ -1,7 +1,8 @@
 /**
- * Tests for recurrence consistency guards (normalize + enforce)
- * Quinn-authorized 2026-12-17: rule+missing-isRepeating → normalize; rule+explicit-false → 400
- * These tests FAIL on old code (warn-only), PASS on new code (commit ddde9320).
+ * Tests for recurrence consistency guards
+ * CREATE: rule+missing/null isRepeating → normalize to true; rule+explicit false → 400
+ * UPDATE: guard fires ONLY when body sets recurrenceRule; body-rule without isRepeating=true → 400;
+ *         title-only or non-rule edits on events with stored rules pass through unchanged.
  * Handler-level unit tests — no live server needed.
  */
 'use strict';
@@ -197,20 +198,7 @@ describe('Events_Update — recurrence guards', () => {
         mockEvents.clear();
         mockCtx.warn.mockClear();
         mockVenues.set(VALID_VENUE_ID, VALID_VENUE);
-        // Base event: has a live rule and isRepeating=true
-        mockEvents.set(VALID_EVENT_ID, {
-            _id: new ObjectId(VALID_EVENT_ID),
-            appId: 1,
-            title: 'Existing Series',
-            recurrenceRule: WEEKLY_RULE,
-            isRepeating: true,
-            venueID: VALID_VENUE_ID,
-            isActive: true,
-        });
-    });
-
-    test('UPDATE: add rule to event with isRepeating=false (not explicitly false in PATCH) → normalizes to true', async () => {
-        // Event starts with no rule and isRepeating=false
+        // Base event: singleton (no rule, isRepeating=false)
         mockEvents.set(VALID_EVENT_ID, {
             _id: new ObjectId(VALID_EVENT_ID),
             appId: 1,
@@ -220,32 +208,52 @@ describe('Events_Update — recurrence guards', () => {
             venueID: VALID_VENUE_ID,
             isActive: true,
         });
-        const req = makeUpdateReq({ recurrenceRule: WEEKLY_RULE });
+    });
+
+    // ── Quinn-spec (a): title-only edit on event with stored rule → saves unchanged
+    test('UPDATE (a): title-only PATCH on event with stored rule + isRepeating=false → 200, isRepeating still false', async () => {
+        mockEvents.set(VALID_EVENT_ID, {
+            _id: new ObjectId(VALID_EVENT_ID),
+            appId: 1,
+            title: 'Old Title',
+            recurrenceRule: WEEKLY_RULE,
+            isRepeating: false,
+            venueID: VALID_VENUE_ID,
+            isActive: true,
+        });
+        const req = makeUpdateReq({ title: 'New Title' });
         const res = await updateHandler(req, mockCtx);
         expect(res.status).toBe(200);
-        expect(parseBody(res).data.isRepeating).toBe(true);
+        expect(parseBody(res).data.isRepeating).toBe(false);
     });
 
-    test('UPDATE: explicitly set isRepeating=false on event with live rule → 400 contradictory', async () => {
-        const req = makeUpdateReq({ isRepeating: false });
+    // ── Quinn-spec (b): body adds rule without isRepeating → 400 explicit confirmation required
+    test('UPDATE (b): body adds rule without isRepeating → 400 explicit confirmation required', async () => {
+        const req = makeUpdateReq({ recurrenceRule: WEEKLY_RULE });
         const res = await updateHandler(req, mockCtx);
         expect(res.status).toBe(400);
-        expect(parseBody(res).error).toMatch(/isRepeating=false and recurrenceRule cannot coexist/i);
+        expect(parseBody(res).error).toMatch(/set isRepeating=true explicitly/i);
     });
 
-    test('UPDATE: set rule AND isRepeating=false in same PATCH → 400 contradictory', async () => {
-        mockEvents.set(VALID_EVENT_ID, {
-            _id: new ObjectId(VALID_EVENT_ID),
-            appId: 1,
-            title: 'Single Event',
-            recurrenceRule: null,
-            isRepeating: false,
-            venueID: VALID_VENUE_ID,
-            isActive: true,
-        });
+    // ── Quinn-spec (c): body adds rule + isRepeating=true → saves
+    test('UPDATE (c): body adds rule + isRepeating=true → 200 saves', async () => {
+        const req = makeUpdateReq({ recurrenceRule: WEEKLY_RULE, isRepeating: true });
+        const res = await updateHandler(req, mockCtx);
+        expect(res.status).toBe(200);
+    });
+
+    // ── Existing: set rule AND isRepeating=false in same PATCH → 400
+    test('UPDATE: body sets rule AND isRepeating=false → 400', async () => {
         const req = makeUpdateReq({ recurrenceRule: WEEKLY_RULE, isRepeating: false });
         const res = await updateHandler(req, mockCtx);
         expect(res.status).toBe(400);
-        expect(parseBody(res).error).toMatch(/isRepeating=false and recurrenceRule cannot coexist/i);
+        expect(parseBody(res).error).toMatch(/set isRepeating=true explicitly/i);
+    });
+
+    // ── isRepeating=false in body without a rule (guard does not fire) → 200
+    test('UPDATE: set isRepeating=false in body with no rule → 200 (guard not triggered)', async () => {
+        const req = makeUpdateReq({ isRepeating: false });
+        const res = await updateHandler(req, mockCtx);
+        expect(res.status).toBe(200);
     });
 });
