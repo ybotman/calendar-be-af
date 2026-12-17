@@ -1191,9 +1191,15 @@ async function eventsCreateHandler(request, context) {
             newEvent.recurrenceRule = null;
         }
 
-        // Recurrence consistency guard on create (warn-only — same as update path).
-        if (newEvent.recurrenceRule && !newEvent.isRepeating) {
-            context.warn(`RECURRENCE-INCONSISTENCY on create title="${newEvent.title}" — recurrenceRule set but isRepeating=false — not auto-fixed pending Toby review`);
+        // Recurrence consistency guard on create: normalize (rule + missing isRepeating → true)
+        // or reject 400 (rule + explicit isRepeating=false → contradictory).
+        if (newEvent.recurrenceRule && newEvent.recurrenceRule !== '') {
+            if (requestBody.isRepeating === false) {
+                return { status: 400, jsonBody: { error: 'isRepeating=false and recurrenceRule cannot coexist — set isRepeating=true or omit the recurrenceRule' } };
+            }
+            if (!newEvent.isRepeating) {
+                newEvent.isRepeating = true;
+            }
         }
 
         // CALBEAF-110: Run full data quality pipeline (classification + travelWorthy +
@@ -1443,12 +1449,17 @@ async function eventsUpdateHandler(request, context) {
             }
         }
 
-        // Recurrence consistency guard (warn-only for now — do NOT auto-flip until Toby reviews affected events).
-        // isRepeating=false with a live recurrenceRule is a data inconsistency; log it so we can surface the count.
+        // Recurrence consistency guard on update: normalize (rule + inherited-false isRepeating → true)
+        // or reject 400 (rule + explicit isRepeating=false in this request → contradictory).
         const incomingIsRepeating = updateDoc.$set.isRepeating !== undefined ? updateDoc.$set.isRepeating : eventBefore.isRepeating;
         const incomingRule = updateDoc.$set.recurrenceRule !== undefined ? updateDoc.$set.recurrenceRule : eventBefore.recurrenceRule;
-        if (incomingRule && !incomingIsRepeating) {
-            context.warn(`RECURRENCE-INCONSISTENCY eventId=${eventId} title="${eventBefore.title}" — isRepeating=false but recurrenceRule="${incomingRule}" — not auto-fixed pending Toby review`);
+        if (incomingRule && incomingRule !== '') {
+            if (updateDoc.$set.isRepeating === false) {
+                return { status: 400, jsonBody: { error: 'isRepeating=false and recurrenceRule cannot coexist — set isRepeating=true or clear the rule' } };
+            }
+            if (!incomingIsRepeating) {
+                updateDoc.$set.isRepeating = true;
+            }
         }
 
         // CALBEAF-109: Recompute classification fields on update
