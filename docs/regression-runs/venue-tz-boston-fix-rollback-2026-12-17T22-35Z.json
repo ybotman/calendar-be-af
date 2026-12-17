@@ -1,0 +1,31 @@
+{
+  "appliedAt": "2026-12-17T22:35:43.187Z",
+  "description": "Boston-200mi tz fix: 5 venues with wrong stored timezone",
+  "venues": [
+    {
+      "id": "69ce0d41baa1500edc84c4ec",
+      "name": "Western MA",
+      "restore_timezone": "America/New_York"
+    },
+    {
+      "id": "69ce12deff91c4f2d4784ad0",
+      "name": "Café Buenos Aires",
+      "restore_timezone": "America/New_York"
+    },
+    {
+      "id": "69ce12deff91c4f2d4784ad1",
+      "name": "Ripley Grier",
+      "restore_timezone": "America/New_York"
+    },
+    {
+      "id": "69ce12ddff91c4f2d4784acd",
+      "name": "Essex Street Market",
+      "restore_timezone": "America/New_York"
+    },
+    {
+      "id": "6987e2cf97a9c1926de9c522",
+      "name": "Hungarian House of New York - New York-i Magyar Ház",
+      "restore_timezone": "America/New_York"
+    }
+  ]
+}

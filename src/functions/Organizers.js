@@ -81,15 +81,15 @@ async function organizersGetHandler(request, context) {
             query.wantRender = wantRenderParam === 'true';
         }
 
-        // Filter by location IDs if provided
+        // Filter by location IDs — stored as ObjectId in organizer docs; convert from string param
         if (masteredRegionId) {
-            query.masteredRegionId = masteredRegionId;
+            query.masteredRegionId = ObjectId.isValid(masteredRegionId) ? new ObjectId(masteredRegionId) : masteredRegionId;
         }
         if (masteredDivisionId) {
-            query.masteredDivisionId = masteredDivisionId;
+            query.masteredDivisionId = ObjectId.isValid(masteredDivisionId) ? new ObjectId(masteredDivisionId) : masteredDivisionId;
         }
         if (masteredCityId) {
-            query.masteredCityId = masteredCityId;
+            query.masteredCityId = ObjectId.isValid(masteredCityId) ? new ObjectId(masteredCityId) : masteredCityId;
         }
 
         // Calculate pagination
